@@ -1,0 +1,425 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 24 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function roomPath(roomId) {
+      return /databases/$(database)/documents/rooms/$(roomId);
+    }
+
+    function playerPath(roomId, uid) {
+      return /databases/$(database)/documents/rooms/$(roomId)/players/$(uid);
+    }
+
+    function isRoomMember(roomId) {
+      return isSignedIn() && exists(playerPath(roomId, request.auth.uid));
+    }
+
+    function isRoomHost(roomId) {
+      return isSignedIn() && get(roomPath(roomId)).data.hostUid == request.auth.uid;
+    }
+
+    function isMrX(roomId) {
+      return isSignedIn() && get(roomPath(roomId)).data.mrXUid == request.auth.uid;
+    }
+
+    function isDetective(roomId) {
+      return isRoomMember(roomId) && get(playerPath(roomId, request.auth.uid)).data.role == 'detective';
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'photoUrl', 'activeRoomId', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'activeRoomId', 'updatedAt'])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidString(data.displayName, 1, 60)
+        && isValidString(data.email, 0, 120)
+        && isValidString(data.photoUrl, 0, 500)
+        && isValidString(data.activeRoomId, 0, 32)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidBookmark(data, roomId) {
+      return data.keys().hasAll(['roomId', 'roomName', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['roomId', 'roomName', 'role', 'joinedAt'])
+        && data.roomId == roomId
+        && isValidRoomId(data.roomId)
+        && isValidString(data.roomName, 1, 60)
+        && data.role in ['unassigned', 'mrx', 'detective']
+        && data.joinedAt == request.time;
+    }
+
+    function isValidTicketSet(t, allowBlack) {
+      return t is map
+        && t.keys().hasAll(allowBlack ? ['ubahn', 'sbahn', 'tram', 'black'] : ['ubahn', 'sbahn', 'tram'])
+        && t.keys().hasOnly(allowBlack ? ['ubahn', 'sbahn', 'tram', 'bus', 'black'] : ['ubahn', 'sbahn', 'tram', 'bus'])
+        && t.ubahn is int && t.ubahn >= 0 && t.ubahn <= 99
+        && t.sbahn is int && t.sbahn >= 0 && t.sbahn <= 99
+        && t.tram is int && t.tram >= 0 && t.tram <= 99
+        && (!('bus' in t) || (t.bus is int && t.bus >= 0 && t.bus <= 99))
+        && (!allowBlack || (t.black is int && t.black >= 0 && t.black <= 99));
+    }
+
+    function isValidRoomConfig(cfg) {
+      return cfg is map
+        && cfg.keys().hasAll([
+          'totalTurns', 'headStartMoves', 'headStartSeconds',
+          'revealTurns', 'enabledModes', 'mrXTickets',
+          'detectiveTickets', 'gpsSharingEnabled', 'captureRadiusMeters'
+        ])
+        && cfg.keys().hasOnly([
+          'totalTurns', 'headStartMoves', 'headStartSeconds',
+          'revealTurns', 'enabledModes', 'mrXTickets',
+          'detectiveTickets', 'gpsSharingEnabled', 'captureRadiusMeters'
+        ])
+        && cfg.totalTurns is int && cfg.totalTurns >= 5 && cfg.totalTurns <= 40
+        && cfg.headStartMoves is int && cfg.headStartMoves >= 0 && cfg.headStartMoves <= 5
+        && cfg.headStartSeconds is int && cfg.headStartSeconds >= 0 && cfg.headStartSeconds <= 900
+        && cfg.revealTurns is list && cfg.revealTurns.size() <= 20
+        && (cfg.revealTurns.size() == 0 || cfg.revealTurns[0] is int)
+        && cfg.enabledModes is list && cfg.enabledModes.size() >= 1 && cfg.enabledModes.size() <= 4
+        && cfg.enabledModes.hasOnly(['ubahn', 'sbahn', 'tram', 'bus'])
+        && isValidTicketSet(cfg.mrXTickets, true)
+        && isValidTicketSet(cfg.detectiveTickets, false)
+        && cfg.gpsSharingEnabled is bool
+        && cfg.captureRadiusMeters is int && cfg.captureRadiusMeters >= 0 && cfg.captureRadiusMeters <= 500;
+    }
+
+    function isValidRevealedMrX(rev) {
+      return rev == null || (
+        rev is map
+        && rev.keys().hasAll(['turn', 'stationId', 'stationName', 'lat', 'lng', 'ticketType'])
+        && rev.keys().hasOnly(['turn', 'stationId', 'stationName', 'lat', 'lng', 'ticketType'])
+        && rev.turn is int && rev.turn >= 0 && rev.turn <= 50
+        && isValidString(rev.stationId, 1, 80)
+        && isValidString(rev.stationName, 1, 100)
+        && rev.lat is number && rev.lng is number
+        && rev.ticketType in ['ubahn', 'sbahn', 'tram', 'bus', 'black', 'start']
+      );
+    }
+
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll([
+          'id', 'name', 'hostUid', 'status', 'currentTurn', 'activeSide',
+          'headStartEndsAtMs', 'mrXUid', 'winner', 'winReason',
+          'revealedMrX', 'lastMrXTicket', 'config', 'playerCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'hostUid', 'status', 'currentTurn', 'activeSide',
+          'headStartEndsAtMs', 'mrXUid', 'winner', 'winReason',
+          'revealedMrX', 'lastMrXTicket', 'config', 'playerCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == roomId
+        && isValidRoomId(data.id)
+        && isValidString(data.name, 1, 60)
+        && isValidId(data.hostUid)
+        && data.status in ['lobby', 'headstart', 'playing', 'finished']
+        && data.currentTurn is int && data.currentTurn >= 0 && data.currentTurn <= 50
+        && data.activeSide in ['mrx', 'detectives']
+        && data.headStartEndsAtMs is int && data.headStartEndsAtMs >= 0
+        && isValidString(data.mrXUid, 0, 128)
+        && data.winner in ['', 'mrx', 'detectives']
+        && isValidString(data.winReason, 0, 160)
+        && isValidRevealedMrX(data.revealedMrX)
+        && data.lastMrXTicket in ['', 'ubahn', 'sbahn', 'tram', 'bus', 'black']
+        && isValidRoomConfig(data.config)
+        && data.playerCount is int && data.playerCount >= 1 && data.playerCount <= 12
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPlayer(data, playerId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'role', 'color', 'stationId', 'stationName',
+          'tickets', 'movedThisTurn', 'gpsConsent', 'lat', 'lng',
+          'gpsUpdatedAtMs', 'isReady', 'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'role', 'color', 'stationId', 'stationName',
+          'tickets', 'movedThisTurn', 'gpsConsent', 'lat', 'lng',
+          'gpsUpdatedAtMs', 'isReady', 'joinedAt', 'updatedAt'
+        ])
+        && data.uid == playerId
+        && isValidId(data.uid)
+        && isValidString(data.displayName, 1, 50)
+        && data.role in ['unassigned', 'mrx', 'detective']
+        && isValidString(data.color, 4, 20)
+        && isValidString(data.stationId, 0, 80)
+        && isValidString(data.stationName, 0, 100)
+        && isValidTicketSet(data.tickets, true)
+        && data.movedThisTurn is bool
+        && data.gpsConsent is bool
+        && data.lat is number && data.lng is number
+        && data.gpsUpdatedAtMs is int && data.gpsUpdatedAtMs >= 0
+        && data.isReady is bool
+        && (data.role != 'mrx' || (data.stationId == '' && data.stationName == '' && data.lat == 0 && data.lng == 0))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidMrXSecret(data) {
+      return data.keys().hasAll([
+          'uid', 'stationId', 'stationName', 'lat', 'lng',
+          'gpsLat', 'gpsLng', 'gpsConsent', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'stationId', 'stationName', 'lat', 'lng',
+          'gpsLat', 'gpsLng', 'gpsConsent', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && isValidString(data.stationId, 1, 80)
+        && isValidString(data.stationName, 1, 100)
+        && data.lat is number && data.lng is number
+        && data.gpsLat is number && data.gpsLng is number
+        && data.gpsConsent is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidMrXLogEntry(data) {
+      return data.keys().hasAll([
+          'turn', 'fromStationId', 'fromStationName', 'toStationId',
+          'toStationName', 'ticketType', 'lineName', 'revealed', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'turn', 'fromStationId', 'fromStationName', 'toStationId',
+          'toStationName', 'ticketType', 'lineName', 'revealed', 'createdAt'
+        ])
+        && data.turn is int && data.turn >= 0 && data.turn <= 50
+        && isValidString(data.fromStationId, 0, 80)
+        && isValidString(data.fromStationName, 0, 100)
+        && isValidString(data.toStationId, 1, 80)
+        && isValidString(data.toStationName, 1, 100)
+        && data.ticketType in ['ubahn', 'sbahn', 'tram', 'bus', 'black', 'start']
+        && isValidString(data.lineName, 0, 30)
+        && data.revealed is bool
+        && data.createdAt == request.time;
+    }
+
+    function isValidPublicLogEntry(data) {
+      return data.keys().hasAll([
+          'turn', 'actorUid', 'actorName', 'actorRole', 'ticketType',
+          'stationId', 'stationName', 'lat', 'lng', 'isReveal', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'turn', 'actorUid', 'actorName', 'actorRole', 'ticketType',
+          'stationId', 'stationName', 'lat', 'lng', 'isReveal', 'createdAt'
+        ])
+        && data.turn is int && data.turn >= 0 && data.turn <= 50
+        && isValidId(data.actorUid)
+        && isValidString(data.actorName, 1, 50)
+        && data.actorRole in ['mrx', 'detective']
+        && data.ticketType in ['ubahn', 'sbahn', 'tram', 'bus', 'black', 'start']
+        && isValidString(data.stationId, 0, 80)
+        && isValidString(data.stationName, 0, 100)
+        && data.lat is number && data.lng is number
+        && data.isReveal is bool
+        && data.createdAt == request.time;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['senderUid', 'senderName', 'senderRole', 'channel', 'text', 'createdAt'])
+        && data.keys().hasOnly(['senderUid', 'senderName', 'senderRole', 'channel', 'text', 'createdAt'])
+        && data.senderUid == request.auth.uid
+        && isValidString(data.senderName, 1, 50)
+        && data.senderRole in ['mrx', 'detective', 'unassigned']
+        && data.channel in ['all', 'detectives']
+        && isValidString(data.text, 1, 500)
+        && data.createdAt == request.time;
+    }
+
+    // --- Connection Probe ---
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // --- Users (Owner-Only PII) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId && isValidId(userId);
+      allow create, update: if isVerified() && request.auth.uid == userId && isValidId(userId)
+        && isValidUserProfile(incoming(), userId);
+
+      match /myRooms/{roomId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+        allow create, update: if isVerified() && request.auth.uid == userId && isValidRoomId(roomId)
+          && isValidBookmark(incoming(), roomId);
+        allow delete: if isVerified() && request.auth.uid == userId && isValidRoomId(roomId);
+      }
+    }
+
+    // --- Game Rooms ---
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() && isValidRoomId(roomId);
+      allow list: if isSignedIn() && resource.data.hostUid == request.auth.uid;
+
+      allow create: if isVerified() && isValidRoomId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && incoming().hostUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().status == 'lobby';
+
+      allow update: if isVerified() && isValidRoomId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && incoming().id == existing().id
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Action 1: Host updates config, roles, starts game, or resets finished game
+          (
+            existing().hostUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'config', 'mrXUid', 'status', 'currentTurn', 'activeSide',
+              'headStartEndsAtMs', 'winner', 'winReason', 'revealedMrX',
+              'lastMrXTicket', 'playerCount', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 2: Joining/leaving player updates playerCount or claims/releases mrXUid in lobby
+          (
+            existing().status == 'lobby'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['playerCount', 'mrXUid', 'updatedAt'])
+            && (incoming().mrXUid == existing().mrXUid || incoming().mrXUid == request.auth.uid || (existing().mrXUid == request.auth.uid && incoming().mrXUid == ''))
+          )
+          ||
+          // Action 2b: Player updates playerCount during active play
+          (
+            existing().status != 'finished'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['playerCount', 'updatedAt'])
+          )
+          ||
+          // Action 3: Room member advances turn / reveal / win state during active play
+          (
+            existing().status in ['headstart', 'playing']
+            && isRoomMember(roomId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'currentTurn', 'activeSide', 'headStartEndsAtMs',
+              'winner', 'winReason', 'revealedMrX', 'lastMrXTicket', 'updatedAt'
+            ])
+          )
+        );
+
+      // --- Players Subcollection ---
+      match /players/{playerId} {
+        allow get: if isSignedIn() && isValidId(playerId) && (playerId == request.auth.uid || isRoomMember(roomId));
+        allow list: if isSignedIn() && isRoomMember(roomId);
+
+        allow create: if isVerified() && isValidRoomId(roomId) && isValidId(playerId)
+          && playerId == request.auth.uid
+          && exists(roomPath(roomId))
+          && isValidPlayer(incoming(), playerId)
+          && incoming().joinedAt == request.time
+          && incoming().stationId == ''
+          && incoming().lat == 0 && incoming().lng == 0;
+
+        allow update: if isVerified() && isValidRoomId(roomId) && isValidId(playerId)
+          && isValidPlayer(incoming(), playerId)
+          && incoming().uid == existing().uid
+          && incoming().joinedAt == existing().joinedAt
+          && (
+            // Action 1: Player updates own lobby role/ready/GPS/move
+            (
+              playerId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'role', 'color', 'stationId', 'stationName',
+                'tickets', 'movedThisTurn', 'gpsConsent', 'lat', 'lng',
+                'gpsUpdatedAtMs', 'isReady', 'updatedAt'
+              ])
+            )
+            ||
+            // Action 2: Host or Mr. X resets turn flags or initializes start stations/tickets
+            (
+              isRoomMember(roomId)
+              && (isRoomHost(roomId) || isMrX(roomId))
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'role', 'color', 'stationId', 'stationName', 'tickets',
+                'movedThisTurn', 'isReady', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isVerified() && isValidId(playerId)
+          && (playerId == request.auth.uid || isRoomHost(roomId));
+      }
+
+      // --- Mr. X Secret State & Secret Log (Strictly Mr. X Only) ---
+      match /secrets/mrx {
+        allow get: if isSignedIn() && isValidRoomId(roomId) && isMrX(roomId);
+        allow create, update: if isVerified() && isValidRoomId(roomId)
+          && isMrX(roomId)
+          && isValidMrXSecret(incoming());
+        allow delete: if isVerified() && isValidRoomId(roomId) && isRoomHost(roomId);
+
+        match /log/{entryId} {
+          allow get, list: if isSignedIn() && isValidRoomId(roomId) && isMrX(roomId);
+          allow create: if isVerified() && isValidRoomId(roomId) && isValidId(entryId)
+            && isMrX(roomId)
+            && isValidMrXLogEntry(incoming());
+          allow delete: if isVerified() && isValidRoomId(roomId) && isRoomHost(roomId);
+        }
+      }
+
+      // --- Public Voucher & Move Log ---
+      match /publicLog/{entryId} {
+        allow get, list: if isSignedIn() && isRoomMember(roomId);
+        allow create: if isVerified() && isValidRoomId(roomId) && isValidId(entryId)
+          && isRoomMember(roomId)
+          && isValidPublicLogEntry(incoming())
+          && (incoming().actorUid == request.auth.uid || isRoomHost(roomId))
+          && (
+            incoming().actorRole == 'detective'
+            || (incoming().isReveal == true)
+            || (incoming().stationId == '' && incoming().stationName == '' && incoming().lat == 0 && incoming().lng == 0)
+          );
+        allow delete: if isVerified() && isValidRoomId(roomId) && isRoomHost(roomId);
+      }
+
+      // --- Real-Time Chat Messages ---
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn() && isRoomMember(roomId)
+          && (
+            resource.data.channel == 'all'
+            || (resource.data.channel == 'detectives' && isDetective(roomId))
+          );
+        allow create: if isVerified() && isValidRoomId(roomId) && isValidId(messageId)
+          && isRoomMember(roomId)
+          && isValidChatMessage(incoming())
+          && (
+            incoming().channel == 'all'
+            || (incoming().channel == 'detectives' && isDetective(roomId))
+          );
+      }
+    }
+  }
+}

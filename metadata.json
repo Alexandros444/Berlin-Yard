@@ -1,0 +1,6 @@
+{
+  "name": "Berlin Yard",
+  "description": "Digital companion for Scotland Yard in Berlin featuring U-Bahn, S-Bahn, and Tram stations, configurable rules, live location sharing, and team communication.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

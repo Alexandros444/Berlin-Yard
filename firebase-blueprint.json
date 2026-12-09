@@ -1,0 +1,186 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile and last active game room reference",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "email": { "type": "string", "maxLength": 120 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "activeRoomId": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "photoUrl", "activeRoomId", "updatedAt"]
+    },
+    "UserRoomBookmark": {
+      "title": "UserRoomBookmark",
+      "description": "User's joined room bookmark for instant reconnection",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "roomName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "role": { "type": "string", "enum": ["unassigned", "mrx", "detective"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "roomName", "role", "joinedAt"]
+    },
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Scotland Yard Berlin game session with configurable rules and public state",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["lobby", "headstart", "playing", "finished"] },
+        "currentTurn": { "type": "integer" },
+        "activeSide": { "type": "string", "enum": ["mrx", "detectives"] },
+        "headStartEndsAtMs": { "type": "integer" },
+        "mrXUid": { "type": "string", "maxLength": 128 },
+        "winner": { "type": "string", "enum": ["", "mrx", "detectives"] },
+        "winReason": { "type": "string", "maxLength": 160 },
+        "revealedMrX": { "type": "object" },
+        "lastMrXTicket": { "type": "string", "enum": ["", "ubahn", "sbahn", "tram", "bus", "black"] },
+        "config": { "type": "object" },
+        "playerCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "name", "hostUid", "status", "currentTurn", "activeSide",
+        "headStartEndsAtMs", "mrXUid", "winner", "winReason",
+        "lastMrXTicket", "config", "playerCount", "createdAt", "updatedAt"
+      ]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "Public player state in a game room (Mr. X location is kept empty here)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "role": { "type": "string", "enum": ["unassigned", "mrx", "detective"] },
+        "color": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "stationId": { "type": "string", "maxLength": 80 },
+        "stationName": { "type": "string", "maxLength": 100 },
+        "tickets": { "type": "object" },
+        "movedThisTurn": { "type": "boolean" },
+        "gpsConsent": { "type": "boolean" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "gpsUpdatedAtMs": { "type": "integer" },
+        "isReady": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "displayName", "role", "color", "stationId", "stationName",
+        "tickets", "movedThisTurn", "gpsConsent", "lat", "lng",
+        "gpsUpdatedAtMs", "isReady", "joinedAt", "updatedAt"
+      ]
+    },
+    "MrXSecretState": {
+      "title": "MrXSecretState",
+      "description": "Private Mr. X current station and live GPS position",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "stationId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "stationName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "gpsLat": { "type": "number" },
+        "gpsLng": { "type": "number" },
+        "gpsConsent": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "stationId", "stationName", "lat", "lng", "gpsLat", "gpsLng", "gpsConsent", "updatedAt"]
+    },
+    "MrXSecretLogEntry": {
+      "title": "MrXSecretLogEntry",
+      "description": "Secret move entry in Mr. X travel log",
+      "type": "object",
+      "properties": {
+        "turn": { "type": "integer" },
+        "fromStationId": { "type": "string", "maxLength": 80 },
+        "fromStationName": { "type": "string", "maxLength": 100 },
+        "toStationId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "toStationName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "ticketType": { "type": "string", "enum": ["ubahn", "sbahn", "tram", "bus", "black", "start"] },
+        "lineName": { "type": "string", "maxLength": 30 },
+        "revealed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["turn", "fromStationId", "fromStationName", "toStationId", "toStationName", "ticketType", "lineName", "revealed", "createdAt"]
+    },
+    "PublicLogEntry": {
+      "title": "PublicLogEntry",
+      "description": "Public transit voucher and move log visible to all room members",
+      "type": "object",
+      "properties": {
+        "turn": { "type": "integer" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "actorRole": { "type": "string", "enum": ["mrx", "detective"] },
+        "ticketType": { "type": "string", "enum": ["ubahn", "sbahn", "tram", "bus", "black", "start"] },
+        "stationId": { "type": "string", "maxLength": 80 },
+        "stationName": { "type": "string", "maxLength": 100 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "isReveal": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["turn", "actorUid", "actorName", "actorRole", "ticketType", "stationId", "stationName", "lat", "lng", "isReveal", "createdAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time communication message in a game room",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "senderRole": { "type": "string", "enum": ["mrx", "detective", "unassigned"] },
+        "channel": { "type": "string", "enum": ["all", "detectives"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "senderRole", "channel", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and reconnection anchor"
+    },
+    "/users/{userId}/myRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/UserRoomBookmark" },
+      "description": "User's joined rooms for reconnection"
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/GameRoom" },
+      "description": "Game room public state and configurable rules"
+    },
+    "/rooms/{roomId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/RoomPlayer" },
+      "description": "Room player states (detectives share position, Mr. X location redacted)"
+    },
+    "/rooms/{roomId}/secrets/mrx": {
+      "schema": { "$ref": "#/entities/MrXSecretState" },
+      "description": "Mr. X private location and GPS state"
+    },
+    "/rooms/{roomId}/secrets/mrx/log/{entryId}": {
+      "schema": { "$ref": "#/entities/MrXSecretLogEntry" },
+      "description": "Mr. X secret travel log"
+    },
+    "/rooms/{roomId}/publicLog/{entryId}": {
+      "schema": { "$ref": "#/entities/PublicLogEntry" },
+      "description": "Public move and voucher feed"
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "In-game player chat messages"
+    }
+  }
+}
